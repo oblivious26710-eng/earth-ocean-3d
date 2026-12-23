@@ -192,7 +192,7 @@ const globeProg = program(`
     vec3 eye = vec3(0.0,0.0,uDist);
     vView = normalize(eye - world.xyz);
     float f = 2.35;
-    gl_Position = vec4(world.x*f/uAspect, world.y*f, (world.z-uDist)*0.12, uDist-world.z);
+    gl_Position = vec4(world.x*f/uAspect, world.y*f, -world.z*0.5, uDist-world.z);
   }`, `
   precision mediump float;
   varying vec2 vUv; varying vec3 vNormal; varying vec3 vView;
@@ -222,7 +222,7 @@ const lineProg = program(`
     vec4 world = rotYX(uYaw,uPitch) * vec4(aPos,1.0);
     vZ = world.z;
     float f = 2.35;
-    gl_Position = vec4(world.x*f/uAspect, world.y*f, (world.z-uDist)*0.12 - 0.002, uDist-world.z);
+    gl_Position = vec4(world.x*f/uAspect, world.y*f, -world.z*0.5 - 0.002, uDist-world.z);
     gl_PointSize = 3.0;
   }`, `
   precision mediump float;
