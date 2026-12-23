@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>3D 地球 · 海洋温度 / 盐度 / 洋流（地理教学）</title>
+<meta name="description" content="无外部依赖的 3D 地球教学网站：逐月海表温度、海表盐度与主要洋流，可开关图层、点击读数。数据来自 NOAA WOA23 气候态与 Natural Earth 海岸线。">
+<link rel="stylesheet" href="assets/style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='44' fill='%231d6fb8'/%3E%3Cpath d='M18 42q16-14 30-4t34 2q-8 18-30 16T18 42z' fill='%237fb069'/%3E%3C/svg%3E">
+</head>
+<body>
+<div id="app">
+  <canvas id="gl" aria-label="3D 地球，可拖动旋转、滚轮或双指缩放、点击海面读数"></canvas>
+  <div id="labels" aria-hidden="true"></div>
+  <div id="probe-marker" hidden></div>
+
+  <header id="titlebar">
+    <h1>🌍 3D 地球 · 海洋</h1>
+    <p>海表温度 · 海表盐度 · 主要洋流 <span class="dim">| 地理教学</span></p>
+  </header>
+
+  <button id="panel-toggle" aria-expanded="true">图层与工具</button>
+
+  <aside id="panel">
+    <section>
+      <h2>图层开关</h2>
+      <label class="switch-row"><span><i class="dot temp"></i>海洋温度（海表）</span><input type="checkbox" id="layer-temp" checked><i class="switch"></i></label>
+      <div class="slider-row"><span>不透明度</span><input type="range" id="opacity-temp" min="0" max="100" value="88"></div>
+      <label class="switch-row"><span><i class="dot sal"></i>海洋盐度（海表）</span><input type="checkbox" id="layer-sal"><i class="switch"></i></label>
+      <div class="slider-row"><span>不透明度</span><input type="range" id="opacity-sal" min="0" max="100" value="88"></div>
+      <label class="switch-row"><span><i class="dot cur"></i>洋流（暖流红 / 寒流蓝）</span><input type="checkbox" id="layer-currents" checked><i class="switch"></i></label>
+      <label class="switch-row"><span>洋流名称</span><input type="checkbox" id="layer-current-names" checked><i class="switch"></i></label>
+      <label class="switch-row"><span>大洲与大洋名称</span><input type="checkbox" id="layer-places" checked><i class="switch"></i></label>
+      <label class="switch-row"><span>经纬网（15°）</span><input type="checkbox" id="layer-graticule" checked><i class="switch"></i></label>
+      <label class="switch-row"><span>自动旋转</span><input type="checkbox" id="auto-rotate"><i class="switch"></i></label>
+      <p class="hint">温度与盐度可同时打开叠加观察；课堂讲解时建议一次突出一个图层。</p>
+    </section>
+
+    <section>
+      <h2>视角</h2>
+      <div class="btn-grid" id="views">
+        <button data-view="pacific">太平洋</button>
+        <button data-view="china">中国近海</button>
+        <button data-view="atlantic">大西洋</button>
+        <button data-view="indian">印度洋</button>
+        <button data-view="arctic">北极上空</button>
+        <button data-view="antarctic">南极上空</button>
+      </div>
+    </section>
+
+    <section>
+      <h2>课堂观察任务</h2>
+      <div class="btn-list" id="lessons">
+        <button data-lesson="temp-lat">① 海温怎样随纬度变化？</button>
+        <button data-lesson="sal-pattern">② 盐度为什么副热带高、赤道低？</button>
+        <button data-lesson="warm-cold">③ 暖流与寒流对沿岸气候的影响</button>
+        <button data-lesson="season">④ 1 月与 7 月：海温的季节差异</button>
+        <button data-lesson="monsoon">⑤ 季风洋流：索马里寒流</button>
+      </div>
+      <p id="lesson-text" class="lesson" hidden></p>
+    </section>
+
+    <section>
+      <h2>工具</h2>
+      <div class="btn-grid">
+        <button id="btn-fullscreen">全屏</button>
+        <button id="btn-screenshot">保存截图</button>
+        <button id="btn-reset">重置视角</button>
+        <button id="btn-about">数据说明</button>
+      </div>
+      <p class="hint">拖动旋转 · 滚轮/双指缩放 · 点击海面读温度与盐度</p>
+    </section>
+  </aside>
+
+  <div id="legend" aria-live="polite"></div>
+
+  <div id="probe" hidden>
+    <button id="probe-close" aria-label="关闭读数">×</button>
+    <div id="probe-body"></div>
+  </div>
+
+  <footer id="timeline">
+    <button id="month-play" aria-label="播放逐月动画">▶</button>
+    <div class="month-wrap">
+      <div class="month-head"><strong id="month-name">1 月</strong><span>气候态逐月平均（非实时观测）</span></div>
+      <input type="range" id="month" min="1" max="12" step="1" value="1" aria-label="月份">
+      <div class="month-ticks"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span><span>7</span><span>8</span><span>9</span><span>10</span><span>11</span><span>12</span></div>
+    </div>
+    <div class="season-btns">
+      <button data-month="1">1 月</button><button data-month="7">7 月</button>
+    </div>
+  </footer>
+
+  <div id="loading"><div class="spinner"></div><p>正在加载海洋数据…</p></div>
+  <div id="fallback" hidden></div>
+
+  <dialog id="about">
+    <h2>数据说明与精度</h2>
+    <ul>
+      <li><b>海表温度 / 盐度：</b>NOAA《世界海洋图集 2023》（WOA23）逐月气候态，表层（0 m）。原始网格 0.25°，本站 2×2 平均为 <b>0.5°×0.5°</b>（720×360）以便在中国大陆网络环境下快速打开；点击读数经双线性插值，温度显示到 0.1 ℃、盐度到 0.01 PSU。气候态是多年平均，<b>不是实时海况</b>。</li>
+      <li><b>海岸线：</b>Natural Earth 1:50m 陆地轮廓。只绘陆地与海洋，不绘国界。</li>
+      <li><b>洋流：</b>按通行地理教材的主要洋流格局绘制的示意路径（暖流红、寒流蓝），动画快慢为分级示意，不代表某一时刻的实测流速。索马里洋流按夏季流向绘制。</li>
+      <li><b>打开方式：</b>本站零外部依赖（无境外 CDN、无在线地图瓦片、无网络字体），全部数据随站点文件一起加载，可部署到任意静态服务器、学校内网，或下载后离线双击打开。</li>
+    </ul>
+    <p class="dim">数据引用：Locarnini et al. (2024) WOA23 Vol.1 Temperature；Reagan et al. (2024) WOA23 Vol.2 Salinity，NOAA NCEI。海岸线：Natural Earth（公共领域）。</p>
+    <form method="dialog"><button>关闭</button></form>
+  </dialog>
+</div>
+<script src="assets/data.js"></script>
+<script src="assets/currents.js"></script>
+<script src="assets/app.js"></script>
+</body>
+</html>
