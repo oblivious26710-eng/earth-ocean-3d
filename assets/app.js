@@ -357,7 +357,7 @@ function project(vec) {   // 与着色器相同的投影
 }
 function updateLabels() {
   for (const L of labelEls) {
-    const show = L.kind === "place" ? state.showPlaces : (state.showCurrents && state.showCurrentNames);
+    const show = state.dist > 1.5 && (L.kind === "place" ? state.showPlaces : (state.showCurrents && state.showCurrentNames));
     if (!show) { L.el.style.display = "none"; continue; }
     const p = project(L.vec);
     if (p.z < .28) { L.el.style.display = "none"; continue; }
@@ -422,14 +422,14 @@ function getTile(z, x, y) {
   img.onerror = () => tileCache.delete(key);
   img.src = url;
   // patch geometry (Web Mercator tile bounds)
-  const n = Math.pow(2, z), seg = 10, pos = [], uv = [], idx = [];
+  const n = Math.pow(2, z), seg = 16, pos = [], uv = [], idx = [];
   const lon0 = x / n * 360 - 180, lon1 = (x + 1) / n * 360 - 180;
   const latOf = yy => Math.atan(Math.sinh(Math.PI * (1 - 2 * yy / n))) / DEG;
   const lat1 = latOf(y), lat0 = latOf(y + 1);
   for (let j = 0; j <= seg; j++) for (let i = 0; i <= seg; i++) {
     const lon = lon0 + (lon1 - lon0) * i / seg;
     const lat = lat1 + (lat0 - lat1) * j / seg;
-    pos.push(...latLonToVec(lat, lon, 1.015)); uv.push(i / seg, j / seg);
+    pos.push(...latLonToVec(lat, lon, 1.02)); uv.push(i / seg, j / seg);
   }
   for (let j = 0; j < seg; j++) for (let i = 0; i < seg; i++) {
     const a0 = j * (seg + 1) + i, b0 = a0 + 1, c0 = a0 + seg + 1, d0 = c0 + 1;
@@ -446,7 +446,7 @@ function getTile(z, x, y) {
 }
 function drawTiles(aspect) {
   if (!state.showTiles || state.dist > 2.7) { $("attribution").textContent = ""; return; }
-  let z = Math.max(3, Math.min(13, Math.round(3 + (2.7 - state.dist) * 6.5)));
+  let z = Math.max(3, Math.min(18, Math.round(3 + 15 * Math.log(2.7 / state.dist) / Math.log(2.7 / 1.03))));
   const centerLon = -state.yaw / DEG, centerLat = state.pitch / DEG;
   const ang = Math.acos(Math.min(1, 1 / state.dist)) / DEG * 0.92;
   let x0, x1, y0, y1, n;
@@ -526,7 +526,7 @@ function draw(now) {
   gl.disableVertexAttribArray(aPos); gl.disableVertexAttribArray(aUv);
   drawTiles(aspect);
   // 洋流
-  if (state.showCurrents) {
+  if (state.showCurrents && state.dist > 1.35) {
     gl.useProgram(lineProg);
     gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     gl.depthMask(false);
@@ -562,12 +562,13 @@ canvas.addEventListener("pointermove", e => {
   pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (pointers.size === 1) {
     dragMoved += Math.abs(dx) + Math.abs(dy);
-    state.yaw += dx * .0052;
-    state.pitch = Math.max(-1.45, Math.min(1.45, state.pitch + dy * .0052));
+    const sens = .0052 * Math.max(.015, Math.min(1, (state.dist - 1) * 1.6));
+    state.yaw += dx * sens;
+    state.pitch = Math.max(-1.45, Math.min(1.45, state.pitch + dy * sens));
   } else if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     const d = Math.hypot(a.x - b.x, a.y - b.y);
-    if (pinchDist) state.dist = Math.max(1.18, Math.min(4.6, state.dist * pinchDist / d));
+    if (pinchDist) state.dist = Math.max(1.03, Math.min(4.6, 1 + (state.dist - 1) * pinchDist / d));
     pinchDist = d; dragMoved += 10;
   }
 });
@@ -580,7 +581,7 @@ canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", e => { pointers.delete(e.pointerId); pinchDist = 0; });
 canvas.addEventListener("wheel", e => {
   e.preventDefault(); state.targetDist = null;
-  state.dist = Math.max(1.18, Math.min(4.6, state.dist * (e.deltaY > 0 ? 1.09 : .92)));
+  state.dist = Math.max(1.03, Math.min(4.6, 1 + (state.dist - 1) * (e.deltaY > 0 ? 1.12 : .89)));
 }, { passive: false });
 
 function pick(clientX, clientY) {
@@ -734,7 +735,7 @@ async function loadSatellite(fitTex) {
     for (let i = 1; i <= 8; i++) {
       await new Promise((resolve, reject) => {
         const sc = document.createElement("script");
-        sc.src = `assets/data-sat-${i}.js?v=12`;
+        sc.src = `assets/data-sat-${i}.js?v=13`;
         sc.onload = resolve; sc.onerror = reject;
         document.head.appendChild(sc);
       });
