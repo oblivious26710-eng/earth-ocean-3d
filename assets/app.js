@@ -8,7 +8,7 @@ const state = {
   targetYaw: null, targetPitch: null, targetDist: null,
   month: 1, playing: false, autoRotate: false,
   showTemp: true, showSal: false, showCurrents: true,
-  showCurrentNames: true, showPlaces: true, showGraticule: true,
+  showCurrentNames: true, showPlaces: true, showGraticule: true, showTerrain: true,
   opacityTemp: .88, opacitySal: .88,
   probe: null, ready: false
 };
@@ -23,11 +23,18 @@ async function gunzipB64(b64) {
   }
   throw new Error("浏览器版本过旧，无法解压内嵌数据。请使用较新的 Chrome / Edge / Safari / Firefox。");
 }
-let TEMP = null, SAL = null, LAND_POLYS = null;   // Int16Array 12*360*720
+let TEMP = null, SAL = null, LAND_POLYS = null, ELEV = null, TERRAIN_IMG = null;   // Int16Array 12*360*720
 const GW = 720, GH = 360;
 async function loadData() {
-  const [t, s, l] = await Promise.all([
-    gunzipB64(window.OCEAN_DATA.temp), gunzipB64(window.OCEAN_DATA.sal), gunzipB64(window.OCEAN_DATA.land)]);
+  const [t, s, l, e] = await Promise.all([
+    gunzipB64(window.OCEAN_DATA.temp), gunzipB64(window.OCEAN_DATA.sal), gunzipB64(window.OCEAN_DATA.land),
+    gunzipB64(window.ELEV_GZ)]);
+  ELEV = new Int16Array(e.buffer, e.byteOffset, e.byteLength / 2);
+  TERRAIN_IMG = await new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img); img.onerror = reject;
+    img.src = "data:image/jpeg;base64," + window.TERRAIN_JPG;
+  });
   TEMP = new Int16Array(t.buffer, t.byteOffset, t.byteLength / 2);
   SAL = new Int16Array(s.buffer, s.byteOffset, s.byteLength / 2);
   const dv = new DataView(l.buffer, l.byteOffset, l.byteLength);
@@ -54,6 +61,14 @@ function gridValue(arr, month, lat, lon) {           // 双线性插值，忽略
   return w > .35 ? sum / w : null;
 }
 
+function elevAt(lat, lon) {                            // ELEV: 720x360, 北在上
+  const fy = Math.max(0, Math.min(358.001, (90 - lat) / 180 * 360 - .5));
+  const fx = ((lon + 180) / 360 * 720 - .5 % 720 + 720) % 720;
+  const y0 = Math.floor(fy), x0 = Math.floor(fx), x1 = (x0 + 1) % 720;
+  const ty = fy - y0, tx = fx - x0;
+  const v00 = ELEV[y0*720+x0], v10 = ELEV[y0*720+x1], v01 = ELEV[(y0+1)*720+x0], v11 = ELEV[(y0+1)*720+x1];
+  return (v00*(1-tx)+v10*tx)*(1-ty) + (v01*(1-tx)+v11*tx)*ty;
+}
 /* ---------- 色标 ---------- */
 const TEMP_STOPS = [[-2,"#313695"],[0,"#4575b4"],[5,"#74add1"],[10,"#abd9e9"],[15,"#e0f3f8"],[20,"#fee090"],[24,"#fdae61"],[27,"#f46d43"],[30,"#d73027"],[33,"#a50026"]];
 const SAL_STOPS  = [[5,"#ffffcc"],[20,"#c7e9b4"],[30,"#7fcdbb"],[33,"#41b6c4"],[35,"#1d91c0"],[36.5,"#225ea8"],[38,"#253494"],[40,"#081d58"]];
@@ -115,7 +130,7 @@ function dataTexture(arr, month, stops, scale) {
   const c = makeCanvas(TW, TH), ctx = c.getContext("2d");
   ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
   ctx.drawImage(small, -2, 0, TW + 4, TH);
-  drawLand(ctx, "rgba(223,232,200,1)", "rgba(70,100,70,.9)");  // 陆地盖住近岸溢色
+  drawLand(ctx, null, "rgba(60,90,60,.85)");  // 只描海岸线，陆地透出地貌纹理
   return c;
 }
 function graticuleTexture() {
@@ -196,10 +211,10 @@ const globeProg = program(`
   }`, `
   precision mediump float;
   varying vec2 vUv; varying vec3 vNormal; varying vec3 vView;
-  uniform sampler2D uBase,uTemp,uSal,uGrat;
-  uniform float uShowTemp,uShowSal,uShowGrat,uOpTemp,uOpSal;
+  uniform sampler2D uBase,uTemp,uSal,uGrat,uTerrain;
+  uniform float uShowTemp,uShowSal,uShowGrat,uOpTemp,uOpSal,uShowTerrain;
   void main(){
-    vec3 col = texture2D(uBase,vUv).rgb;
+    vec3 col = mix(texture2D(uBase,vUv).rgb, texture2D(uTerrain,vUv).rgb, uShowTerrain);
     vec4 t = texture2D(uTemp,vUv);
     col = mix(col, t.rgb, t.a * uShowTemp * uOpTemp);
     vec4 s = texture2D(uSal,vUv);
@@ -251,14 +266,16 @@ function updateTexture(tex, canvasEl) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvasEl);
   gl.generateMipmap(gl.TEXTURE_2D);
 }
-let texBase, texTemp, texSal, texGrat, sphereBuf, sphereIdx, sphereCount, currentBuf, currentCount;
+let texBase, texTemp, texSal, texGrat, texTerrain, sphereBuf, sphereIdx, sphereCount, currentBuf, currentCount;
 function buildSphere() {
-  const segLon = 160, segLat = 112, pos = [], uv = [], idx = [];
+  const segLon = 320, segLat = 160, pos = [], uv = [], idx = [];
   for (let j = 0; j <= segLat; j++) {
     const lat = 90 - j / segLat * 180;
     for (let i = 0; i <= segLon; i++) {
       const lon = -180 + i / segLon * 360;
-      pos.push(...latLonToVec(lat, lon)); uv.push(i / segLon, j / segLat);
+      const ev = state.showTerrain ? elevAt(lat, lon) : 0;
+      const r = 1 + (ev >= 0 ? ev * 0.0000045 : ev * 0.0000018);
+      pos.push(...latLonToVec(lat, lon, r)); uv.push(i / segLon, j / segLat);
     }
   }
   for (let j = 0; j < segLat; j++) for (let i = 0; i < segLon; i++) {
@@ -387,7 +404,7 @@ function draw(now) {
   const U = n => gl.getUniformLocation(globeProg, n);
   gl.uniform1f(U("uYaw"), state.yaw); gl.uniform1f(U("uPitch"), state.pitch);
   gl.uniform1f(U("uDist"), state.dist); gl.uniform1f(U("uAspect"), aspect);
-  [[texBase,"uBase"],[texTemp,"uTemp"],[texSal,"uSal"],[texGrat,"uGrat"]].forEach(([tex, name], i) => {
+  [[texBase,"uBase"],[texTemp,"uTemp"],[texSal,"uSal"],[texGrat,"uGrat"],[texTerrain,"uTerrain"]].forEach(([tex, name], i) => {
     gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U(name), i);
   });
   gl.uniform1f(U("uShowTemp"), state.showTemp ? 1 : 0);
@@ -395,6 +412,7 @@ function draw(now) {
   gl.uniform1f(U("uShowGrat"), state.showGraticule ? 1 : 0);
   gl.uniform1f(U("uOpTemp"), state.opacityTemp);
   gl.uniform1f(U("uOpSal"), state.opacitySal);
+  gl.uniform1f(U("uShowTerrain"), state.showTerrain ? 1 : 0);
   gl.drawElements(gl.TRIANGLES, sphereCount, gl.UNSIGNED_SHORT, 0);
   gl.disableVertexAttribArray(aPos); gl.disableVertexAttribArray(aUv);
   // 洋流
@@ -491,6 +509,7 @@ function showProbe(lat, lon) {
     `<h3>${fmtLat(lat)}，${fmtLon(lon)} · ${state.month} 月</h3>` +
     `<div class="row"><span>海表温度</span><b>${tRaw === null ? "陆地 / 无数据" : (tRaw/10).toFixed(1) + " ℃"}</b></div>` +
     `<div class="row"><span>海表盐度</span><b>${sRaw === null ? "陆地 / 无数据" : (sRaw/100).toFixed(2) + " PSU"}</b></div>` +
+    `<div class="row"><span>${elevAt(lat, lon) >= 0 ? "海拔" : "水深"}</span><b>${Math.abs(Math.round(elevAt(lat, lon)))} m</b></div>` +
     (angDeg < 4.5 && nearest
       ? `<p>附近洋流：<b>${nearest.name}</b>（${typeName[nearest.type]}）<br>${nearest.desc}</p>`
       : `<p>附近无主要洋流标注。拖动地球换个海域再点一点。</p>`);
@@ -524,6 +543,7 @@ function bindToggle(id, key) { $(id).addEventListener("change", e => { state[key
 bindToggle("layer-temp", "showTemp"); bindToggle("layer-sal", "showSal");
 bindToggle("layer-currents", "showCurrents"); bindToggle("layer-current-names", "showCurrentNames");
 bindToggle("layer-places", "showPlaces"); bindToggle("layer-graticule", "showGraticule");
+$("layer-terrain").addEventListener("change", e => { state.showTerrain = e.target.checked; if (state.ready) buildSphere(); });
 bindToggle("auto-rotate", "autoRotate");
 $("opacity-temp").addEventListener("input", e => state.opacityTemp = e.target.value / 100);
 $("opacity-sal").addEventListener("input", e => state.opacitySal = e.target.value / 100);
@@ -596,6 +616,7 @@ document.querySelectorAll("#lessons button").forEach(b => b.onclick = () => {
     texTemp = makeTexture(dataTexture(TEMP, state.month, TEMP_STOPS, 10));
     texSal = makeTexture(dataTexture(SAL, state.month, SAL_STOPS, 100));
     texGrat = makeTexture(graticuleTexture());
+    texTerrain = makeTexture(TERRAIN_IMG);
     resize(); renderLegend();
     state.ready = true;
     $("loading").remove();

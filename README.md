@@ -53,6 +53,7 @@ python3 -m http.server 8000
 
 - Locarnini, R.A. et al. (2024). World Ocean Atlas 2023, Volume 1: Temperature. NOAA Atlas NESDIS 89. https://doi.org/10.25923/54bh-1613
 - Reagan, J.R. et al. (2024). World Ocean Atlas 2023, Volume 2: Salinity. NOAA Atlas NESDIS 90. https://doi.org/10.25923/70qt-9574
+- NOAA ETOPO 2022 全球地形/海底地形模型（地貌纹理与起伏）
 - Natural Earth（公共领域）https://www.naturalearthdata.com
 
 代码采用 MIT 许可证；数据版权归各自来源所有。
