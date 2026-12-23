@@ -8,7 +8,7 @@ const state = {
   targetYaw: null, targetPitch: null, targetDist: null,
   month: 1, playing: false, autoRotate: false,
   showTemp: true, showSal: false, showCurrents: true,
-  showCurrentNames: true, showPlaces: true, showGraticule: true, showTerrain: true,
+  showCurrentNames: true, showPlaces: true, showGraticule: true, showTerrain: true, baseMode: "satellite", showTiles: true, tileSource: "esri",
   opacityTemp: .88, opacitySal: .88,
   probe: null, ready: false
 };
@@ -23,18 +23,19 @@ async function gunzipB64(b64) {
   }
   throw new Error("浏览器版本过旧，无法解压内嵌数据。请使用较新的 Chrome / Edge / Safari / Firefox。");
 }
-let TEMP = null, SAL = null, LAND_POLYS = null, ELEV = null, TERRAIN_IMG = null;   // Int16Array 12*360*720
+let TEMP = null, SAL = null, LAND_POLYS = null, ELEV = null, TERRAIN_IMG = null, SAT_IMG = null;   // Int16Array 12*360*720
 const GW = 720, GH = 360;
 async function loadData() {
   const [t, s, l, e] = await Promise.all([
     gunzipB64(window.OCEAN_DATA.temp), gunzipB64(window.OCEAN_DATA.sal), gunzipB64(window.OCEAN_DATA.land),
     gunzipB64(window.ELEV_GZ)]);
   ELEV = new Int16Array(e.buffer, e.byteOffset, e.byteLength / 2);
-  TERRAIN_IMG = await new Promise((resolve, reject) => {
+  const loadImg = b64 => new Promise((resolve, reject) => {
     const img = new Image();
     img.onload = () => resolve(img); img.onerror = reject;
-    img.src = "data:image/jpeg;base64," + window.TERRAIN_JPG;
+    img.src = "data:image/jpeg;base64," + b64;
   });
+  [TERRAIN_IMG, SAT_IMG] = await Promise.all([loadImg(window.TERRAIN_JPG), loadImg(window.SAT_JPG)]);
   TEMP = new Int16Array(t.buffer, t.byteOffset, t.byteLength / 2);
   SAL = new Int16Array(s.buffer, s.byteOffset, s.byteLength / 2);
   const dv = new DataView(l.buffer, l.byteOffset, l.byteLength);
@@ -211,10 +212,10 @@ const globeProg = program(`
   }`, `
   precision mediump float;
   varying vec2 vUv; varying vec3 vNormal; varying vec3 vView;
-  uniform sampler2D uBase,uTemp,uSal,uGrat,uTerrain;
-  uniform float uShowTemp,uShowSal,uShowGrat,uOpTemp,uOpSal,uShowTerrain;
+  uniform sampler2D uBase,uTemp,uSal,uGrat,uTerrain,uSat;
+  uniform float uShowTemp,uShowSal,uShowGrat,uOpTemp,uOpSal,uBaseMode;
   void main(){
-    vec3 col = mix(texture2D(uBase,vUv).rgb, texture2D(uTerrain,vUv).rgb, uShowTerrain);
+    vec3 col = uBaseMode < 0.5 ? texture2D(uBase,vUv).rgb : uBaseMode < 1.5 ? texture2D(uTerrain,vUv).rgb : texture2D(uSat,vUv).rgb;
     vec4 t = texture2D(uTemp,vUv);
     col = mix(col, t.rgb, t.a * uShowTemp * uOpTemp);
     vec4 s = texture2D(uSal,vUv);
@@ -266,7 +267,7 @@ function updateTexture(tex, canvasEl) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvasEl);
   gl.generateMipmap(gl.TEXTURE_2D);
 }
-let texBase, texTemp, texSal, texGrat, texTerrain, sphereBuf, sphereIdx, sphereCount, sphereIdxType, currentBuf, currentCount;
+let texBase, texTemp, texSal, texGrat, texTerrain, texSat, sphereBuf, sphereIdx, sphereCount, sphereIdxType, currentBuf, currentCount;
 function buildSphere() {
   const segLon = gl.getExtension("OES_element_index_uint") ? 512 : 320, segLat = segLon / 2, pos = [], uv = [], idx = [];
   for (let j = 0; j <= segLat; j++) {
@@ -371,6 +372,114 @@ function updateLabels() {
   }
 }
 
+
+/* ---------- 影像瓦片（Esri / 天地图，放大时流式加载） ---------- */
+const tileProg = program(`
+  attribute vec3 aPos; attribute vec2 aUv;
+  uniform float uYaw,uPitch,uDist,uAspect;
+  varying vec2 vUv; varying float vZ;
+  ${MAT4}
+  void main(){
+    vUv=aUv;
+    vec4 world = rotYX(uYaw,uPitch) * vec4(aPos,1.0);
+    vZ = world.z;
+    float f = 2.35;
+    gl_Position = vec4(world.x*f/uAspect, world.y*f, -world.z*0.5 - 0.004, uDist-world.z);
+  }`, `
+  precision mediump float;
+  varying vec2 vUv; varying float vZ;
+  uniform sampler2D uTile;
+  void main(){
+    if (vZ < 0.02) discard;
+    gl_FragColor = vec4(texture2D(uTile,vUv).rgb, 1.0);
+  }`);
+const tileCache = new Map();
+function tileUrl(z, x, y) {
+  if (state.tileSource === "tianditu") {
+    const tk = localStorage.getItem("tianditu_tk") || "";
+    if (!tk) return null;
+    return `https://t${(x + y) % 8}.tianditu.gov.cn/img_w/wmts?SERVICE=WMTS&REQUEST=GetTile&VERSION=1.0.0&LAYER=img&STYLE=default&TILEMATRIXSET=w&FORMAT=tiles&TILEMATRIX=${z}&TILEROW=${y}&TILECOL=${x}&tk=${encodeURIComponent(tk)}`;
+  }
+  return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/${z}/${y}/${x}`;
+}
+function getTile(z, x, y) {
+  const key = state.tileSource + "/" + z + "/" + x + "/" + y;
+  let t = tileCache.get(key);
+  if (t) return t;
+  const url = tileUrl(z, x, y);
+  if (!url) return null;
+  t = { tex: null, buf: null, idx: null, count: 0 };
+  tileCache.set(key, t);
+  const img = new Image(); img.crossOrigin = "anonymous";
+  img.onload = () => {
+    t.tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t.tex);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+  };
+  img.onerror = () => tileCache.delete(key);
+  img.src = url;
+  // patch geometry (Web Mercator tile bounds)
+  const n = Math.pow(2, z), seg = 10, pos = [], uv = [], idx = [];
+  const lon0 = x / n * 360 - 180, lon1 = (x + 1) / n * 360 - 180;
+  const latOf = yy => Math.atan(Math.sinh(Math.PI * (1 - 2 * yy / n))) / DEG;
+  const lat1 = latOf(y), lat0 = latOf(y + 1);
+  for (let j = 0; j <= seg; j++) for (let i = 0; i <= seg; i++) {
+    const lon = lon0 + (lon1 - lon0) * i / seg;
+    const lat = lat1 + (lat0 - lat1) * j / seg;
+    pos.push(...latLonToVec(lat, lon, 1.015)); uv.push(i / seg, j / seg);
+  }
+  for (let j = 0; j < seg; j++) for (let i = 0; i < seg; i++) {
+    const a0 = j * (seg + 1) + i, b0 = a0 + 1, c0 = a0 + seg + 1, d0 = c0 + 1;
+    idx.push(a0, c0, b0, b0, c0, d0);
+  }
+  const interleaved = new Float32Array(pos.length / 3 * 5);
+  for (let i = 0; i < pos.length / 3; i++) interleaved.set([pos[i*3], pos[i*3+1], pos[i*3+2], uv[i*2], uv[i*2+1]], i * 5);
+  t.buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, t.buf);
+  gl.bufferData(gl.ARRAY_BUFFER, interleaved, gl.STATIC_DRAW);
+  t.idx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, t.idx);
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
+  t.count = idx.length;
+  return t;
+}
+function drawTiles(aspect) {
+  if (!state.showTiles || state.dist > 2.7) { $("attribution").textContent = ""; return; }
+  let z = Math.max(3, Math.min(13, Math.round(3 + (2.7 - state.dist) * 6.5)));
+  const centerLon = -state.yaw / DEG, centerLat = state.pitch / DEG;
+  const ang = Math.acos(Math.min(1, 1 / state.dist)) / DEG * 0.92;
+  let x0, x1, y0, y1, n;
+  do {
+    n = Math.pow(2, z);
+    const lonSpan = ang / Math.max(Math.cos(centerLat * DEG), 0.2);
+    x0 = Math.floor((centerLon - lonSpan + 180) / 360 * n); x1 = Math.floor((centerLon + lonSpan + 180) / 360 * n);
+    const yOf = lat => Math.floor((1 - Math.asinh(Math.tan(Math.max(-85, Math.min(85, lat)) * DEG)) / Math.PI) / 2 * n);
+    y0 = yOf(centerLat + ang); y1 = yOf(centerLat - ang);
+    if ((x1 - x0 + 1) * (y1 - y0 + 1) <= 90 || z <= 3) break;
+    z--;
+  } while (true);
+  $("attribution").textContent = state.tileSource === "tianditu" ? "影像 © 天地图" : "影像 © Esri, Maxar, Earthstar Geographics";
+  gl.useProgram(tileProg);
+  const aPos = gl.getAttribLocation(tileProg, "aPos"), aUv = gl.getAttribLocation(tileProg, "aUv");
+  gl.enableVertexAttribArray(aPos); gl.enableVertexAttribArray(aUv);
+  const U = name => gl.getUniformLocation(tileProg, name);
+  gl.uniform1f(U("uYaw"), state.yaw); gl.uniform1f(U("uPitch"), state.pitch);
+  gl.uniform1f(U("uDist"), state.dist); gl.uniform1f(U("uAspect"), aspect);
+  gl.activeTexture(gl.TEXTURE0); gl.uniform1i(U("uTile"), 0);
+  for (let y = Math.max(0, y0); y <= Math.min(n - 1, y1); y++)
+    for (let x = x0; x <= x1; x++) {
+      const t = getTile(z, ((x % n) + n) % n, y);
+      if (!t || !t.tex) continue;
+      gl.bindTexture(gl.TEXTURE_2D, t.tex);
+      gl.bindBuffer(gl.ARRAY_BUFFER, t.buf); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, t.idx);
+      gl.vertexAttribPointer(aPos, 3, gl.FLOAT, false, 20, 0);
+      gl.vertexAttribPointer(aUv, 2, gl.FLOAT, false, 20, 12);
+      gl.drawElements(gl.TRIANGLES, t.count, gl.UNSIGNED_SHORT, 0);
+    }
+  gl.disableVertexAttribArray(aPos); gl.disableVertexAttribArray(aUv);
+}
+
 /* ---------- 渲染 ---------- */
 function resize() {
   const dpr = Math.min(devicePixelRatio || 1, 2);
@@ -404,7 +513,7 @@ function draw(now) {
   const U = n => gl.getUniformLocation(globeProg, n);
   gl.uniform1f(U("uYaw"), state.yaw); gl.uniform1f(U("uPitch"), state.pitch);
   gl.uniform1f(U("uDist"), state.dist); gl.uniform1f(U("uAspect"), aspect);
-  [[texBase,"uBase"],[texTemp,"uTemp"],[texSal,"uSal"],[texGrat,"uGrat"],[texTerrain,"uTerrain"]].forEach(([tex, name], i) => {
+  [[texBase,"uBase"],[texTemp,"uTemp"],[texSal,"uSal"],[texGrat,"uGrat"],[texTerrain,"uTerrain"],[texSat,"uSat"]].forEach(([tex, name], i) => {
     gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U(name), i);
   });
   gl.uniform1f(U("uShowTemp"), state.showTemp ? 1 : 0);
@@ -412,9 +521,10 @@ function draw(now) {
   gl.uniform1f(U("uShowGrat"), state.showGraticule ? 1 : 0);
   gl.uniform1f(U("uOpTemp"), state.opacityTemp);
   gl.uniform1f(U("uOpSal"), state.opacitySal);
-  gl.uniform1f(U("uShowTerrain"), state.showTerrain ? 1 : 0);
+  gl.uniform1f(U("uBaseMode"), state.baseMode === "plain" ? 0 : state.baseMode === "terrain" ? 1 : 2);
   gl.drawElements(gl.TRIANGLES, sphereCount, sphereIdxType, 0);
   gl.disableVertexAttribArray(aPos); gl.disableVertexAttribArray(aUv);
+  drawTiles(aspect);
   // 洋流
   if (state.showCurrents) {
     gl.useProgram(lineProg);
@@ -457,7 +567,7 @@ canvas.addEventListener("pointermove", e => {
   } else if (pointers.size === 2) {
     const [a, b] = [...pointers.values()];
     const d = Math.hypot(a.x - b.x, a.y - b.y);
-    if (pinchDist) state.dist = Math.max(1.55, Math.min(4.6, state.dist * pinchDist / d));
+    if (pinchDist) state.dist = Math.max(1.18, Math.min(4.6, state.dist * pinchDist / d));
     pinchDist = d; dragMoved += 10;
   }
 });
@@ -470,7 +580,7 @@ canvas.addEventListener("pointerup", endPointer);
 canvas.addEventListener("pointercancel", e => { pointers.delete(e.pointerId); pinchDist = 0; });
 canvas.addEventListener("wheel", e => {
   e.preventDefault(); state.targetDist = null;
-  state.dist = Math.max(1.55, Math.min(4.6, state.dist * (e.deltaY > 0 ? 1.09 : .92)));
+  state.dist = Math.max(1.18, Math.min(4.6, state.dist * (e.deltaY > 0 ? 1.09 : .92)));
 }, { passive: false });
 
 function pick(clientX, clientY) {
@@ -543,6 +653,17 @@ function bindToggle(id, key) { $(id).addEventListener("change", e => { state[key
 bindToggle("layer-temp", "showTemp"); bindToggle("layer-sal", "showSal");
 bindToggle("layer-currents", "showCurrents"); bindToggle("layer-current-names", "showCurrentNames");
 bindToggle("layer-places", "showPlaces"); bindToggle("layer-graticule", "showGraticule");
+bindToggle("layer-tiles", "showTiles");
+document.querySelectorAll("#base-mode button").forEach(b => b.onclick = () => {
+  state.baseMode = b.dataset.base;
+  document.querySelectorAll("#base-mode button").forEach(x => x.classList.toggle("active", x === b));
+});
+$("tile-source").addEventListener("change", e => {
+  state.tileSource = e.target.value;
+  $("tk-row").hidden = state.tileSource !== "tianditu";
+});
+$("tianditu-tk").value = localStorage.getItem("tianditu_tk") || "";
+$("tianditu-tk").addEventListener("change", e => localStorage.setItem("tianditu_tk", e.target.value.trim()));
 $("layer-terrain").addEventListener("change", e => { state.showTerrain = e.target.checked; if (state.ready) buildSphere(); });
 bindToggle("auto-rotate", "autoRotate");
 $("opacity-temp").addEventListener("input", e => state.opacityTemp = e.target.value / 100);
@@ -616,9 +737,12 @@ document.querySelectorAll("#lessons button").forEach(b => b.onclick = () => {
     texTemp = makeTexture(dataTexture(TEMP, state.month, TEMP_STOPS, 10));
     texSal = makeTexture(dataTexture(SAL, state.month, SAL_STOPS, 100));
     texGrat = makeTexture(graticuleTexture());
-    texTerrain = makeTexture(gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 8192 ? TERRAIN_IMG : (() => {
-      const c = makeCanvas(4096, 2048); c.getContext("2d").drawImage(TERRAIN_IMG, 0, 0, 4096, 2048); return c;
-    })());
+    const maxTex = gl.getParameter(gl.MAX_TEXTURE_SIZE);
+    const fitTex = img => img.width <= maxTex ? img : (() => {
+      const c = makeCanvas(maxTex, maxTex / 2); c.getContext("2d").drawImage(img, 0, 0, maxTex, maxTex / 2); return c;
+    })();
+    texTerrain = makeTexture(fitTex(TERRAIN_IMG));
+    texSat = makeTexture(fitTex(SAT_IMG));
     resize(); renderLegend();
     state.ready = true;
     $("loading").remove();

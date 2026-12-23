@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>3D 地球 · 海洋温度 / 盐度 / 洋流（地理教学）</title>
 <meta name="description" content="无外部依赖的 3D 地球教学网站：逐月海表温度、海表盐度与主要洋流，可开关图层、点击读数。数据来自 NOAA WOA23 气候态与 Natural Earth 海岸线。">
-<link rel="stylesheet" href="assets/style.css?v=9">
+<link rel="stylesheet" href="assets/style.css?v=10">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='44' fill='%231d6fb8'/%3E%3Cpath d='M18 42q16-14 30-4t34 2q-8 18-30 16T18 42z' fill='%237fb069'/%3E%3C/svg%3E">
 <style id="critical-fix">#fallback{display:none!important}#titlebar,#panel,#timeline,#legend{visibility:visible!important;opacity:1!important}</style>
 </head>
@@ -32,7 +32,19 @@
       <label class="switch-row"><span><i class="dot cur"></i>洋流（暖流红 / 寒流蓝）</span><input type="checkbox" id="layer-currents" checked><i class="switch"></i></label>
       <label class="switch-row"><span>洋流名称</span><input type="checkbox" id="layer-current-names" checked><i class="switch"></i></label>
       <label class="switch-row"><span>大洲与大洋名称</span><input type="checkbox" id="layer-places" checked><i class="switch"></i></label>
-      <label class="switch-row"><span>高精度地貌（地形/海底）</span><input type="checkbox" id="layer-terrain" checked><i class="switch"></i></label>
+      <label class="switch-row"><span>地貌起伏（地形/海底）</span><input type="checkbox" id="layer-terrain" checked><i class="switch"></i></label>
+      <div class="slider-row"><span>底图</span></div>
+      <div class="btn-grid" id="base-mode">
+        <button data-base="satellite" class="active">卫星实景</button>
+        <button data-base="terrain">地貌阴影</button>
+        <button data-base="plain">简洁教学</button>
+      </div>
+      <label class="switch-row"><span>影像瓦片放大（联网）</span><input type="checkbox" id="layer-tiles" checked><i class="switch"></i></label>
+      <div class="slider-row"><span>瓦片源</span>
+        <select id="tile-source"><option value="esri">Esri 世界影像</option><option value="tianditu">天地图影像</option></select>
+      </div>
+      <div class="slider-row" id="tk-row" hidden><span>天地图密钥</span><input type="text" id="tianditu-tk" placeholder="粘贴 tk" style="flex:1;min-width:0"></div>
+      <p class="hint">放大地球时自动加载高清影像瓦片，可看城市级细节；天地图需在官网申请免费密钥。</p>
       <label class="switch-row"><span>经纬网（15°）</span><input type="checkbox" id="layer-graticule" checked><i class="switch"></i></label>
       <label class="switch-row"><span>自动旋转</span><input type="checkbox" id="auto-rotate"><i class="switch"></i></label>
       <p class="hint">温度与盐度可同时打开叠加观察；课堂讲解时建议一次突出一个图层。</p>
@@ -81,6 +93,7 @@
     <div id="probe-body"></div>
   </div>
 
+  <div id="attribution" style="position:absolute;left:10px;bottom:4px;z-index:4;font-size:10px;color:rgba(200,220,240,.65);pointer-events:none"></div>
   <footer id="timeline">
     <button id="month-play" aria-label="播放逐月动画">▶</button>
     <div class="month-wrap">
@@ -99,7 +112,7 @@
     <h2>数据说明与精度</h2>
     <ul>
       <li><b>海表温度 / 盐度：</b>NOAA《世界海洋图集 2023》（WOA23）逐月气候态，表层（0 m）。原始网格 0.25°，本站 2×2 平均为 <b>0.5°×0.5°</b>（720×360）以便在中国大陆网络环境下快速打开；点击读数经双线性插值，温度显示到 0.1 ℃、盐度到 0.01 PSU。气候态是多年平均，<b>不是实时海况</b>。</li>
-      <li><b>地形地貌：</b>NOAA ETOPO 2022 全球地形/海底地形模型（原始 30 角秒），本站采样为 0.05° 渲染 8192×4096 地貌阴影纹理，并以夸张比例做球面起伏；点击可读海拔/水深。只绘陆地与海洋，不绘国界。</li>
+      <li><b>地形地貌：</b>NOAA ETOPO 2022 全球地形/海底地形模型（原始 30 角秒），本站采样为 0.05° 渲染 8192×4096 地貌阴影纹理；卫星实景底图为 NASA Blue Marble 地貌/海底阴影版 16384×8192；放大时可联网加载 Esri/天地图影像瓦片，并以夸张比例做球面起伏；点击可读海拔/水深。只绘陆地与海洋，不绘国界。</li>
       <li><b>洋流：</b>按通行地理教材的主要洋流格局绘制的示意路径（暖流红、寒流蓝），动画快慢为分级示意，不代表某一时刻的实测流速。索马里洋流按夏季流向绘制。</li>
       <li><b>打开方式：</b>本站零外部依赖（无境外 CDN、无在线地图瓦片、无网络字体），全部数据随站点文件一起加载，可部署到任意静态服务器、学校内网，或下载后离线双击打开。</li>
     </ul>
@@ -107,17 +120,25 @@
     <form method="dialog"><button>关闭</button></form>
   </dialog>
 </div>
-<script src="assets/data-temp.js?v=9"></script>
-<script src="assets/data-sal-1.js?v=9"></script>
-<script src="assets/data-sal-2.js?v=9"></script>
-<script src="assets/data-land.js?v=9"></script>
-<script src="assets/data-terrain-1.js?v=9"></script>
-<script src="assets/data-terrain-2.js?v=9"></script>
-<script src="assets/data-terrain-3.js?v=9"></script>
-<script src="assets/data-terrain-4.js?v=9"></script>
-<script src="assets/data-elev.js?v=9"></script>
-<script src="assets/data.js?v=9"></script>
-<script src="assets/currents.js?v=9"></script>
-<script src="assets/app.js?v=9"></script>
+<script src="assets/data-temp.js?v=10"></script>
+<script src="assets/data-sal-1.js?v=10"></script>
+<script src="assets/data-sal-2.js?v=10"></script>
+<script src="assets/data-land.js?v=10"></script>
+<script src="assets/data-terrain-1.js?v=10"></script>
+<script src="assets/data-terrain-2.js?v=10"></script>
+<script src="assets/data-terrain-3.js?v=10"></script>
+<script src="assets/data-terrain-4.js?v=10"></script>
+<script src="assets/data-elev.js?v=10"></script>
+<script src="assets/data-sat-1.js?v=10"></script>
+<script src="assets/data-sat-2.js?v=10"></script>
+<script src="assets/data-sat-3.js?v=10"></script>
+<script src="assets/data-sat-4.js?v=10"></script>
+<script src="assets/data-sat-5.js?v=10"></script>
+<script src="assets/data-sat-6.js?v=10"></script>
+<script src="assets/data-sat-7.js?v=10"></script>
+<script src="assets/data-sat-8.js?v=10"></script>
+<script src="assets/data.js?v=10"></script>
+<script src="assets/currents.js?v=10"></script>
+<script src="assets/app.js?v=10"></script>
 </body>
 </html>
