@@ -167,7 +167,7 @@ function slerp(a, b, t) {
 
 /* ---------- WebGL ---------- */
 const canvas = $("gl"), gl = canvas.getContext("webgl", { antialias: true, preserveDrawingBuffer: true });
-if (!gl) { $("fallback").hidden = false; $("fallback").style.display = "grid"; $("fallback").innerHTML = "<div><h2>无法启动 3D 地球</h2><p>当前浏览器不支持 WebGL。请换用较新的 Chrome、Edge、Safari 或 Firefox 打开。</p></div>"; $("loading").remove(); throw new Error("no webgl"); }
+if (!gl) { $("loading").innerHTML = "<p>无法启动 3D 地球：当前浏览器不支持 WebGL。请换用较新的 Chrome、Edge、Safari 或 Firefox 打开。</p>"; throw new Error("no webgl"); }
 function shader(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
   if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
 function program(vs, fs) { const p = gl.createProgram(); gl.attachShader(p, shader(gl.VERTEX_SHADER, vs));

@@ -5,8 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>3D 地球 · 海洋温度 / 盐度 / 洋流（地理教学）</title>
 <meta name="description" content="无外部依赖的 3D 地球教学网站：逐月海表温度、海表盐度与主要洋流，可开关图层、点击读数。数据来自 NOAA WOA23 气候态与 Natural Earth 海岸线。">
-<link rel="stylesheet" href="assets/style.css?v=4">
+<link rel="stylesheet" href="assets/style.css?v=5">
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='44' fill='%231d6fb8'/%3E%3Cpath d='M18 42q16-14 30-4t34 2q-8 18-30 16T18 42z' fill='%237fb069'/%3E%3C/svg%3E">
+<style id="critical-fix">#fallback{display:none!important}#titlebar,#panel,#timeline,#legend{visibility:visible!important;opacity:1!important}</style>
 </head>
 <body>
 <div id="app">
@@ -92,8 +93,7 @@
   </footer>
 
   <div id="loading"><div class="spinner"></div><p>正在加载海洋数据…</p></div>
-  <div id="fallback" hidden style="display:none"></div>
-
+  
   <dialog id="about">
     <h2>数据说明与精度</h2>
     <ul>
@@ -106,12 +106,12 @@
     <form method="dialog"><button>关闭</button></form>
   </dialog>
 </div>
-<script src="assets/data-temp.js?v=4"></script>
-<script src="assets/data-sal-1.js?v=4"></script>
-<script src="assets/data-sal-2.js?v=4"></script>
-<script src="assets/data-land.js?v=4"></script>
-<script src="assets/data.js?v=4"></script>
-<script src="assets/currents.js?v=4"></script>
-<script src="assets/app.js?v=4"></script>
+<script src="assets/data-temp.js?v=5"></script>
+<script src="assets/data-sal-1.js?v=5"></script>
+<script src="assets/data-sal-2.js?v=5"></script>
+<script src="assets/data-land.js?v=5"></script>
+<script src="assets/data.js?v=5"></script>
+<script src="assets/currents.js?v=5"></script>
+<script src="assets/app.js?v=5"></script>
 </body>
 </html>
