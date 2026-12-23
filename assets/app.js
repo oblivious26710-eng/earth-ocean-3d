@@ -35,7 +35,7 @@ async function loadData() {
     img.onload = () => resolve(img); img.onerror = reject;
     img.src = "data:image/jpeg;base64," + b64;
   });
-  [TERRAIN_IMG, SAT_IMG] = await Promise.all([loadImg(window.TERRAIN_JPG), loadImg(window.SAT_JPG)]);
+  TERRAIN_IMG = await loadImg(window.TERRAIN_JPG);
   TEMP = new Int16Array(t.buffer, t.byteOffset, t.byteLength / 2);
   SAL = new Int16Array(s.buffer, s.byteOffset, s.byteLength / 2);
   const dv = new DataView(l.buffer, l.byteOffset, l.byteLength);
@@ -728,6 +728,26 @@ document.querySelectorAll("#lessons button").forEach(b => b.onclick = () => {
   refreshMonthTextures(); goView(L.view);
 });
 
+
+async function loadSatellite(fitTex) {
+  try {
+    for (let i = 1; i <= 8; i++) {
+      await new Promise((resolve, reject) => {
+        const sc = document.createElement("script");
+        sc.src = `assets/data-sat-${i}.js?v=12`;
+        sc.onload = resolve; sc.onerror = reject;
+        document.head.appendChild(sc);
+      });
+    }
+    const img = await new Promise((resolve, reject) => {
+      const im = new Image(); im.onload = () => resolve(im); im.onerror = reject;
+      im.src = "data:image/jpeg;base64," + window.SAT_JPG;
+    });
+    SAT_IMG = img;
+    texSat = makeTexture(fitTex(img));
+  } catch (e) { /* 卫星纹理加载失败时保留地貌底图 */ }
+}
+
 /* ---------- 启动 ---------- */
 (async () => {
   try {
@@ -742,7 +762,7 @@ document.querySelectorAll("#lessons button").forEach(b => b.onclick = () => {
       const c = makeCanvas(maxTex, maxTex / 2); c.getContext("2d").drawImage(img, 0, 0, maxTex, maxTex / 2); return c;
     })();
     texTerrain = makeTexture(fitTex(TERRAIN_IMG));
-    texSat = makeTexture(fitTex(SAT_IMG));
+    texSat = texTerrain; loadSatellite(fitTex);
     resize(); renderLegend();
     state.ready = true;
     $("loading").remove();
