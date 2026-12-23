@@ -61,12 +61,12 @@ function gridValue(arr, month, lat, lon) {           // 双线性插值，忽略
   return w > .35 ? sum / w : null;
 }
 
-function elevAt(lat, lon) {                            // ELEV: 720x360, 北在上
-  const fy = Math.max(0, Math.min(358.001, (90 - lat) / 180 * 360 - .5));
-  const fx = ((lon + 180) / 360 * 720 - .5 % 720 + 720) % 720;
-  const y0 = Math.floor(fy), x0 = Math.floor(fx), x1 = (x0 + 1) % 720;
+function elevAt(lat, lon) {                            // ELEV: 1440x720, 北在上
+  const fy = Math.max(0, Math.min(718.001, (90 - lat) / 180 * 720 - .5));
+  const fx = ((lon + 180) / 360 * 1440 - .5 + 1440) % 1440;
+  const y0 = Math.floor(fy), x0 = Math.floor(fx), x1 = (x0 + 1) % 1440;
   const ty = fy - y0, tx = fx - x0;
-  const v00 = ELEV[y0*720+x0], v10 = ELEV[y0*720+x1], v01 = ELEV[(y0+1)*720+x0], v11 = ELEV[(y0+1)*720+x1];
+  const v00 = ELEV[y0*1440+x0], v10 = ELEV[y0*1440+x1], v01 = ELEV[(y0+1)*1440+x0], v11 = ELEV[(y0+1)*1440+x1];
   return (v00*(1-tx)+v10*tx)*(1-ty) + (v01*(1-tx)+v11*tx)*ty;
 }
 /* ---------- 色标 ---------- */
@@ -266,9 +266,9 @@ function updateTexture(tex, canvasEl) {
   gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, canvasEl);
   gl.generateMipmap(gl.TEXTURE_2D);
 }
-let texBase, texTemp, texSal, texGrat, texTerrain, sphereBuf, sphereIdx, sphereCount, currentBuf, currentCount;
+let texBase, texTemp, texSal, texGrat, texTerrain, sphereBuf, sphereIdx, sphereCount, sphereIdxType, currentBuf, currentCount;
 function buildSphere() {
-  const segLon = 320, segLat = 160, pos = [], uv = [], idx = [];
+  const segLon = gl.getExtension("OES_element_index_uint") ? 512 : 320, segLat = segLon / 2, pos = [], uv = [], idx = [];
   for (let j = 0; j <= segLat; j++) {
     const lat = 90 - j / segLat * 180;
     for (let i = 0; i <= segLon; i++) {
@@ -287,8 +287,8 @@ function buildSphere() {
   for (let i = 0; i < pos.length / 3; i++) interleaved.set([pos[i*3], pos[i*3+1], pos[i*3+2], uv[i*2], uv[i*2+1]], i * 5);
   gl.bufferData(gl.ARRAY_BUFFER, interleaved, gl.STATIC_DRAW);
   sphereIdx = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, sphereIdx);
-  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(idx), gl.STATIC_DRAW);
-  sphereCount = idx.length;
+  gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, segLon > 320 ? new Uint32Array(idx) : new Uint16Array(idx), gl.STATIC_DRAW);
+  sphereCount = idx.length; sphereIdxType = segLon > 320 ? gl.UNSIGNED_INT : gl.UNSIGNED_SHORT;
 }
 const currentSamples = [];   // {vec, current} 供点击时找最近洋流
 function buildCurrents() {
@@ -413,7 +413,7 @@ function draw(now) {
   gl.uniform1f(U("uOpTemp"), state.opacityTemp);
   gl.uniform1f(U("uOpSal"), state.opacitySal);
   gl.uniform1f(U("uShowTerrain"), state.showTerrain ? 1 : 0);
-  gl.drawElements(gl.TRIANGLES, sphereCount, gl.UNSIGNED_SHORT, 0);
+  gl.drawElements(gl.TRIANGLES, sphereCount, sphereIdxType, 0);
   gl.disableVertexAttribArray(aPos); gl.disableVertexAttribArray(aUv);
   // 洋流
   if (state.showCurrents) {
@@ -616,7 +616,9 @@ document.querySelectorAll("#lessons button").forEach(b => b.onclick = () => {
     texTemp = makeTexture(dataTexture(TEMP, state.month, TEMP_STOPS, 10));
     texSal = makeTexture(dataTexture(SAL, state.month, SAL_STOPS, 100));
     texGrat = makeTexture(graticuleTexture());
-    texTerrain = makeTexture(TERRAIN_IMG);
+    texTerrain = makeTexture(gl.getParameter(gl.MAX_TEXTURE_SIZE) >= 8192 ? TERRAIN_IMG : (() => {
+      const c = makeCanvas(4096, 2048); c.getContext("2d").drawImage(TERRAIN_IMG, 0, 0, 4096, 2048); return c;
+    })());
     resize(); renderLegend();
     state.ready = true;
     $("loading").remove();
