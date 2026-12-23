@@ -597,11 +597,11 @@ document.querySelectorAll("#lessons button").forEach(b => b.onclick = () => {
     texSal = makeTexture(dataTexture(SAL, state.month, SAL_STOPS, 100));
     texGrat = makeTexture(graticuleTexture());
     resize(); renderLegend();
-    state.ready = true;
+    state.ready = true; document.getElementById("diag")?.remove();
     $("loading").remove();
     requestAnimationFrame(draw);
   } catch (err) {
-    $("loading").innerHTML = "<p>加载失败：" + err.message + "</p>";
+    $("loading").innerHTML = "<p>加载失败：" + err.message + "</p>"; const d=document.getElementById("diag"); if(d) d.textContent="加载失败："+err.message;
     console.error(err);
   }
 })();
